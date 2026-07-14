@@ -92,6 +92,21 @@
         .tooltip-body div { margin-bottom: 3px; }
         
         .list-header-tag { margin-top: 10px; margin-bottom: 5px; font-size: 12px; font-weight: bold; padding: 4px 8px; border-radius: 4px; color: white; }
+
+        /* --- GRUP RENKLERİ / LEJANT --- */
+        .color-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; border: 1px solid rgba(255,255,255,0.6); vertical-align: middle; }
+        .colormode-btn { background: #16a085; color: white; border: none; border-radius: 4px; padding: 5px 8px; font-size: 10px; font-weight: bold; cursor: pointer; margin-top: 8px; width: 100%; }
+        .colormode-btn:hover { background: #1abc9c; }
+
+        #legendBox { position: absolute; top: 10px; right: 10px; z-index: 1200; background: rgba(255,255,255,0.96); border: 1px solid #bdc3c7; border-radius: 5px; box-shadow: 0 2px 8px rgba(0,0,0,0.25); font-size: 11px; color: #2c3e50; max-height: 60vh; overflow-y: auto; width: 230px; display: none; }
+        #legendBox .legend-title { background: #2c3e50; color: white; padding: 6px 8px; font-weight: bold; font-size: 11px; border-radius: 4px 4px 0 0; }
+        .legend-mode { padding: 4px 8px; font-weight: bold; font-size: 10px; background: #ecf0f1; border-bottom: 1px solid #dfe6e9; }
+        .legend-item { padding: 5px 8px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #f1f2f6; cursor: pointer; }
+        .legend-item:hover { background: #f8f9fa; }
+        .legend-swatch { width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; border: 1px solid #999; flex-shrink: 0; }
+        .legend-name { flex-grow: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .legend-count { color: #7f8c8d; font-size: 10px; margin-left: 6px; }
+        .legend-hint { padding: 5px 8px; font-size: 9px; color: #7f8c8d; background: #fdfdfd; }
     </style>
 </head>
 <body>
@@ -108,14 +123,20 @@
     </div>
 
     <div id="map"></div>
+    <div id="legendBox">
+        <div class="legend-title">SEÇİM GRUPLARI</div>
+        <div id="legendContent"></div>
+        <div class="legend-hint">Bir gruba tıklayınca haritada o gruba odaklanır. Sağdaki × grubu seçimden çıkarır.</div>
+    </div>
     <div id="sidebar">
         <div class="header">
-            <h2>GRUP-3 / Brick & Index Analizi</h2>
+            <h2>GRUP-3 / Brick &amp; Index Analizi</h2>
             <div id="welcomeUser" style="font-size:12px; color:#f1c40f; margin-top:5px;"></div>
             <div class="mode-container">
                 <button id="btnEski" class="mode-btn eski active" onclick="setMode('eski')">1. ESKİ SEÇİM</button>
                 <button id="btnYeni" class="mode-btn yeni" onclick="setMode('yeni')">2. YENİ SEÇİM</button>
             </div>
+            <button id="colorModeBtn" class="colormode-btn" onclick="toggleColorMode()">RENK MODU: GRUP BAZLI (her seçim farklı renk)</button>
         </div>
         <div class="search-container">
             <textarea id="searchInput" rows="1" placeholder="Bölge, İl veya Brick..." oninput="searchBrick()"></textarea>
@@ -196,6 +217,68 @@
         let selectedYeni = [];
         let ratiosEski = {};
         let ratiosYeni = {};
+
+        // --- GRUP RENKLERİ ---
+        // Her seçim (bölge / il / mümessil / manuel tıklama) bir "grup" olur ve kendi rengini alır.
+        let groupsEski = {};   // gid -> grup adı
+        let groupsYeni = {};   // gid -> grup adı
+        let GROUP_COLORS = {}; // grup adı -> renk
+        let colorIdx = 0;
+        let COLOR_BY_GROUP = true;
+
+        const PALETTE = [
+            '#e74c3c', '#3498db', '#f39c12', '#1abc9c', '#9b59b6', '#e67e22',
+            '#16a085', '#2980b9', '#d35400', '#27ae60', '#c0392b', '#8e44ad',
+            '#f1c40f', '#34495e', '#7f8c8d', '#00b894', '#fd79a8', '#6c5ce7'
+        ];
+
+        function groupColor(name) {
+            if (!name) name = 'Manuel Seçim';
+            if (!GROUP_COLORS[name]) {
+                GROUP_COLORS[name] = PALETTE[colorIdx % PALETTE.length];
+                colorIdx++;
+            }
+            return GROUP_COLORS[name];
+        }
+
+        function toggleColorMode() {
+            COLOR_BY_GROUP = !COLOR_BY_GROUP;
+            document.getElementById('colorModeBtn').innerText = COLOR_BY_GROUP
+                ? "RENK MODU: GRUP BAZLI (her seçim farklı renk)"
+                : "RENK MODU: KLASİK (Eski=Kırmızı / Yeni=Yeşil)";
+            [...new Set([...selectedEski, ...selectedYeni])].forEach(l => updateLayerStyle(l));
+            updateDashboard();
+        }
+
+        // Aktif moda katman ekler, grubunu kaydeder. Eklendiyse 1 döner.
+        function addLayerToSelection(layer, gid, groupName) {
+            if (!layer) return 0;
+            const targetList = activeMode === 'eski' ? selectedEski : selectedYeni;
+            if (targetList.includes(layer)) return 0;
+
+            groupColor(groupName);
+            if (activeMode === 'eski') { selectedEski.push(layer); ratiosEski[gid] = 1.0; groupsEski[gid] = groupName; }
+            else { selectedYeni.push(layer); ratiosYeni[gid] = 1.0; groupsYeni[gid] = groupName; }
+            updateLayerStyle(layer);
+            return 1;
+        }
+
+        function removeLayerFromSelection(layer, gid, mode) {
+            if (!layer) return;
+            if (mode === 'eski') {
+                const i = selectedEski.indexOf(layer);
+                if (i > -1) { selectedEski.splice(i, 1); delete ratiosEski[gid]; delete groupsEski[gid]; }
+            } else {
+                const i = selectedYeni.indexOf(layer);
+                if (i > -1) { selectedYeni.splice(i, 1); delete ratiosYeni[gid]; delete groupsYeni[gid]; }
+            }
+            updateLayerStyle(layer);
+        }
+
+        function getGroupName(gid, mode) {
+            const g = mode === 'eski' ? groupsEski[gid] : groupsYeni[gid];
+            return g || 'Manuel Seçim';
+        }
         
         const map = L.map('map').setView([39.0, 35.0], 6);
         L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png').addTo(map);
@@ -332,12 +415,7 @@
             const bounds = L.latLngBounds([]);
             hits.forEach(h => {
                 bounds.extend(h.layer.getBounds());
-                const targetList = activeMode === 'eski' ? selectedEski : selectedYeni;
-                if (!targetList.includes(h.layer)) {
-                    if (activeMode === 'eski') { selectedEski.push(h.layer); ratiosEski[h.gid] = 1.0; }
-                    else { selectedYeni.push(h.layer); ratiosYeni[h.gid] = 1.0; }
-                    updateLayerStyle(h.layer); added++;
-                }
+                added += addLayerToSelection(h.layer, h.gid, name);
             });
 
             updateDashboard();
@@ -354,14 +432,7 @@
             if (!target) { inp.value = ''; return; }
 
             getRepLayers(target).forEach(h => {
-                if (activeMode === 'eski') {
-                    const i = selectedEski.indexOf(h.layer);
-                    if (i > -1) { selectedEski.splice(i, 1); delete ratiosEski[h.gid]; }
-                } else {
-                    const i = selectedYeni.indexOf(h.layer);
-                    if (i > -1) { selectedYeni.splice(i, 1); delete ratiosYeni[h.gid]; }
-                }
-                updateLayerStyle(h.layer);
+                removeLayerFromSelection(h.layer, h.gid, activeMode);
             });
             inp.value = '';
             updateDashboard();
@@ -382,36 +453,44 @@
         }
 
         function updateLayerStyle(layer) {
+            const gid = layer.feature.properties.gid;
             const inEski = selectedEski.includes(layer);
             const inYeni = selectedYeni.includes(layer);
-            
-            if (inEski && inYeni) {
-                layer.setStyle({ fillColor: '#9b59b6', fillOpacity: 1, color: 'black', weight: 2 });
+
+            if (!inEski && !inYeni) { brickLayer.resetStyle(layer); return; }
+
+            if (!COLOR_BY_GROUP) {
+                // KLASİK MOD
+                if (inEski && inYeni) layer.setStyle({ fillColor: '#9b59b6', fillOpacity: 1, color: 'black', weight: 2, dashArray: null });
+                else if (inEski) layer.setStyle({ fillColor: '#e74c3c', fillOpacity: 1, color: 'black', weight: 2, dashArray: null });
+                else layer.setStyle({ fillColor: '#2ecc71', fillOpacity: 1, color: 'black', weight: 2, dashArray: null });
                 layer.bringToFront();
-            } else if (inEski) {
-                layer.setStyle({ fillColor: '#e74c3c', fillOpacity: 1, color: 'black', weight: 2 });
-                layer.bringToFront();
-            } else if (inYeni) {
-                layer.setStyle({ fillColor: '#2ecc71', fillOpacity: 1, color: 'black', weight: 2 });
-                layer.bringToFront();
-            } else {
-                brickLayer.resetStyle(layer);
+                return;
             }
+
+            // GRUP BAZLI MOD: dolgu = grubun rengi, kenarlık = ESKİ / YENİ / HER İKİSİ
+            let fill, border, dash, weight;
+            if (inEski && inYeni) {
+                fill = groupColor(getGroupName(gid, 'yeni'));
+                border = '#8e44ad'; dash = '6,3'; weight = 4;            // her ikisinde de var
+            } else if (inEski) {
+                fill = groupColor(getGroupName(gid, 'eski'));
+                border = '#c0392b'; dash = '5,4'; weight = 3;            // ESKİ: kesikli kırmızı kenar
+            } else {
+                fill = groupColor(getGroupName(gid, 'yeni'));
+                border = '#145a32'; dash = null; weight = 3;             // YENİ: düz koyu yeşil kenar
+            }
+            layer.setStyle({ fillColor: fill, fillOpacity: 0.85, color: border, weight: weight, dashArray: dash });
+            layer.bringToFront();
         }
 
         function toggleSelection(layer) {
             const gid = layer.feature.properties.gid;
-            
-            if (activeMode === 'eski') {
-                const idx = selectedEski.indexOf(layer);
-                if (idx > -1) { selectedEski.splice(idx, 1); delete ratiosEski[gid]; } 
-                else { selectedEski.push(layer); ratiosEski[gid] = 1.0; }
-            } else {
-                const idx = selectedYeni.indexOf(layer);
-                if (idx > -1) { selectedYeni.splice(idx, 1); delete ratiosYeni[gid]; } 
-                else { selectedYeni.push(layer); ratiosYeni[gid] = 1.0; }
-            }
-            updateLayerStyle(layer);
+            const inActive = activeMode === 'eski' ? selectedEski.includes(layer) : selectedYeni.includes(layer);
+
+            if (inActive) removeLayerFromSelection(layer, gid, activeMode);
+            else addLayerToSelection(layer, gid, 'Manuel Seçim');
+
             updateDashboard();
         }
 
@@ -424,9 +503,7 @@
         function forceDeselect(gid, mode) { 
             const layer = layerMap[gid]; 
             if(layer) {
-                if (mode === 'eski') { selectedEski.splice(selectedEski.indexOf(layer), 1); delete ratiosEski[gid]; } 
-                else { selectedYeni.splice(selectedYeni.indexOf(layer), 1); delete ratiosYeni[gid]; }
-                updateLayerStyle(layer);
+                removeLayerFromSelection(layer, gid, mode);
                 updateDashboard();
             }
         }
@@ -438,13 +515,17 @@
             const sel = (val) => (Math.abs(val - ratio) < 0.001) ? 'selected' : '';
             const cardClass = mode === 'eski' ? 'eski-card' : 'yeni-card';
 
+            const gName = getGroupName(d.gid, mode);
+            const gColor = COLOR_BY_GROUP ? groupColor(gName) : (mode === 'eski' ? '#e74c3c' : '#2ecc71');
+
             return `
                 <div class="selected-card ${cardClass}">
                     <div class="card-header" onclick="forceDeselect(${d.gid}, '${mode}')">
                         <div class="header-left">
-                            <div class="brick-title">${d.brick}</div>
+                            <div class="brick-title"><span class="color-dot" style="background:${gColor};"></span>${d.brick}</div>
                             <div class="brick-sub">${d.subText}</div>
                             <div class="brick-sub" style="color:#bb8fce;">Mümessil: ${d.mumessil}</div>
+                            <div class="brick-sub" style="color:#95a5a6;">Grup: ${gName}</div>
                         </div>
                         <div onclick="event.stopPropagation()">
                             <select class="ratio-select" onchange="changeRatio(${d.gid}, this.value, '${mode}')">
@@ -515,12 +596,98 @@
             document.getElementById('realYeni').innerText = fmtPct(hYeni > 0 ? (kYeni / hYeni) : 0);
             document.getElementById('idxEski').innerText = fmtPct(iEski);
             document.getElementById('idxYeni').innerText = fmtPct(iYeni);
+
+            updateLegend();
+        }
+
+        // --- LEJANT ---
+        function collectGroups(selectedList, mode) {
+            const out = {}; // grup adı -> adet
+            selectedList.forEach(layer => {
+                const gid = layer.feature.properties.gid;
+                const name = getGroupName(gid, mode);
+                out[name] = (out[name] || 0) + 1;
+            });
+            return out;
+        }
+
+        function updateLegend() {
+            const box = document.getElementById('legendBox');
+            const cont = document.getElementById('legendContent');
+            cont.innerHTML = '';
+
+            if (selectedEski.length === 0 && selectedYeni.length === 0) { box.style.display = 'none'; return; }
+
+            const build = (groups, mode, title, titleColor) => {
+                const keys = Object.keys(groups);
+                if (keys.length === 0) return;
+
+                const head = document.createElement('div');
+                head.className = 'legend-mode';
+                head.style.color = titleColor;
+                head.innerText = title;
+                cont.appendChild(head);
+
+                keys.forEach(name => {
+                    const c = COLOR_BY_GROUP ? groupColor(name) : (mode === 'eski' ? '#e74c3c' : '#2ecc71');
+                    const item = document.createElement('div');
+                    item.className = 'legend-item';
+
+                    const left = document.createElement('span');
+                    left.style.display = 'flex'; left.style.alignItems = 'center'; left.style.overflow = 'hidden';
+                    const sw = document.createElement('span');
+                    sw.className = 'legend-swatch'; sw.style.background = c;
+                    const nm = document.createElement('span');
+                    nm.className = 'legend-name'; nm.innerText = name; nm.title = name;
+                    left.appendChild(sw); left.appendChild(nm);
+
+                    const right = document.createElement('span');
+                    const cnt = document.createElement('span');
+                    cnt.className = 'legend-count'; cnt.innerText = groups[name] + " brick";
+                    const del = document.createElement('span');
+                    del.innerHTML = '&times;';
+                    del.style.color = '#e74c3c'; del.style.fontWeight = 'bold'; del.style.marginLeft = '8px'; del.style.cursor = 'pointer';
+                    del.title = "Bu grubu seçimden çıkar";
+                    del.onclick = (e) => { e.stopPropagation(); removeGroup(name, mode); };
+                    right.appendChild(cnt); right.appendChild(del);
+
+                    item.appendChild(left); item.appendChild(right);
+                    item.onclick = () => zoomToGroup(name, mode);
+                    cont.appendChild(item);
+                });
+            };
+
+            build(collectGroups(selectedEski, 'eski'), 'eski', 'ESKİ  —  kesikli kırmızı kenar', '#c0392b');
+            build(collectGroups(selectedYeni, 'yeni'), 'yeni', 'YENİ  —  düz yeşil kenar', '#145a32');
+
+            box.style.display = 'block';
+        }
+
+        function getLayersOfGroup(name, mode) {
+            const list = mode === 'eski' ? selectedEski : selectedYeni;
+            return list.filter(l => getGroupName(l.feature.properties.gid, mode) === name);
+        }
+
+        function zoomToGroup(name, mode) {
+            const layers = getLayersOfGroup(name, mode);
+            if (layers.length === 0) return;
+            const b = L.latLngBounds([]);
+            layers.forEach(l => b.extend(l.getBounds()));
+            if (b.isValid()) map.fitBounds(b, { maxZoom: 9, padding: [20, 20] });
+        }
+
+        function removeGroup(name, mode) {
+            getLayersOfGroup(name, mode).forEach(l => {
+                removeLayerFromSelection(l, l.feature.properties.gid, mode);
+            });
+            updateDashboard();
         }
 
         function resetMap() { 
             const allLayers = [...new Set([...selectedEski, ...selectedYeni])];
             allLayers.forEach(l => brickLayer.resetStyle(l));
             selectedEski = []; selectedYeni = []; ratiosEski = {}; ratiosYeni = {}; 
+            groupsEski = {}; groupsYeni = {}; GROUP_COLORS = {}; colorIdx = 0;
             updateDashboard(); document.getElementById('searchInput').value = ''; 
             const repInp = document.getElementById('repInput'); if (repInp) repInp.value = '';
         }
@@ -566,12 +733,8 @@
                     div.innerHTML = `<b>${d.brick}</b><br><small style="color:#7f8c8d">${d.subText}</small>`;
                     div.onclick = () => {
                         const l = layerMap[m.properties.gid]; map.fitBounds(l.getBounds(), {maxZoom:9});
-                        const targetList = activeMode === 'eski' ? selectedEski : selectedYeni;
-                        if(!targetList.includes(l)) {
-                            if(activeMode === 'eski') { selectedEski.push(l); ratiosEski[d.gid] = 1.0; }
-                            else { selectedYeni.push(l); ratiosYeni[d.gid] = 1.0; }
-                            updateLayerStyle(l); updateDashboard();
-                        }
+                        addLayerToSelection(l, d.gid, 'Manuel Seçim');
+                        updateDashboard();
                         resDiv.style.display='none'; document.getElementById('searchInput').value = '';
                     }; resDiv.appendChild(div);
                 });
@@ -582,21 +745,22 @@
         function selectByGroup(type, name) {
             if (!FILTERED_GEOJSON) return;
             const cleanName = name.toLocaleLowerCase('tr').replace(/\s/g, '');
+            const groupLabel = type === 'region' ? (name + " (Bölge)") : (name + " (İl)");
+            const bounds = L.latLngBounds([]);
+
             FILTERED_GEOJSON.features.forEach(f => {
                 const p = f.properties; let target = type === 'region' ? p.display_region : p.display_il;
                 if(target && target.toLocaleLowerCase('tr').replace(/\s/g, '') === cleanName) {
                     const layer = layerMap[p.gid];
                     if(layer) {
-                        const targetList = activeMode === 'eski' ? selectedEski : selectedYeni;
-                        if (!targetList.includes(layer)) {
-                            if(activeMode === 'eski') { selectedEski.push(layer); ratiosEski[p.gid] = 1.0; }
-                            else { selectedYeni.push(layer); ratiosYeni[p.gid] = 1.0; }
-                            updateLayerStyle(layer);
-                        }
+                        bounds.extend(layer.getBounds());
+                        addLayerToSelection(layer, p.gid, groupLabel);
                     }
                 }
             });
-            updateDashboard(); document.getElementById('searchResults').style.display='none'; document.getElementById('searchInput').value = '';
+            updateDashboard();
+            if (bounds.isValid()) map.fitBounds(bounds, { maxZoom: 9, padding: [20, 20] });
+            document.getElementById('searchResults').style.display='none'; document.getElementById('searchInput').value = '';
         }
 
         function bulkSearch() {
@@ -632,16 +796,13 @@
                 });
 
                 if (matches.length > 0) {
+                    let bulkLabel = text.trim();
+                    if (typeOverride === 'region') bulkLabel = text.trim() + " (Bölge)";
+                    else if (typeOverride === 'il') bulkLabel = text.trim() + " (İl)";
+
                     matches.forEach(m => {
                         const layer = layerMap[m.properties.gid];
-                        if (layer) {
-                            const targetList = activeMode === 'eski' ? selectedEski : selectedYeni;
-                            if (!targetList.includes(layer)) {
-                                if(activeMode === 'eski') { selectedEski.push(layer); ratiosEski[m.properties.gid] = 1.0; }
-                                else { selectedYeni.push(layer); ratiosYeni[m.properties.gid] = 1.0; }
-                                updateLayerStyle(layer); addedCount++;
-                            }
-                        }
+                        addedCount += addLayerToSelection(layer, m.properties.gid, bulkLabel);
                     });
                 } else { notFound.push(q.trim()); }
             });
